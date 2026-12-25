@@ -31,9 +31,12 @@ jobs:
       - run: rustup default ${{ matrix.toolchain.version }}
       - run: rustup component add clippy
       - run: cargo build --verbose
-      - run: cargo clippy -- --deny warnings
-      - run: cargo clippy --tests -- --deny warnings
-      - run: cargo fmt --all --check
+      - if: matrix.toolchain.name == 'stable'
+        run: cargo clippy -- --deny warnings
+      - if: matrix.toolchain.name == 'stable'
+        run: cargo clippy --tests -- --deny warnings
+      - if: matrix.toolchain.name == 'stable'
+        run: cargo fmt --all --check
       - run: cargo test
 
 # vim: ts=2 sw=2 expandtab
