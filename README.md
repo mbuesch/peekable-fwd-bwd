@@ -55,10 +55,11 @@ assert_eq!(iter.peek_bwd_nth(2), None); // BWD_SIZE too small.
 ```
 
 
-# Dependencies
+# no-std / Heap allocation
 
-- This crate is `#![no_std]`. It does not allocate.
-- It only depends on the [arraydeque](https://crates.io/crates/arraydeque) crate without its feature `std`.
+This crate is `#![no_std]`.
+It does not allocate on its own.
+However, peeking calls `Clone` on the items, which may allocate depending on the item type.
 
 
 # License
