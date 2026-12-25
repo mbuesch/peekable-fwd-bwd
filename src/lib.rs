@@ -2,7 +2,7 @@
 //
 // Iterator Peekable with multi-forward-peek and multi-backward-peek
 //
-// Copyright 2024 Michael Büsch <m@bues.ch>
+// Copyright 2024 - 2026 Michael Büsch <m@bues.ch>
 //
 // Licensed under the Apache License version 2.0
 // or the MIT license, at your option.
@@ -52,16 +52,16 @@ use arraydeque::{ArrayDeque, Wrapping};
 ///
 /// Generic parameters:
 /// - `I`: An [Iterator]. The [Iterator::Item] must implement [Clone].
-/// - `BWD_SIZE`: The size of the backward-peek buffer. In number of elements.
-/// - `FWD_SIZE`: The size of the forward-peek buffer. In number of elements.
+/// - `BWD_SIZE`: The size of the backward-peek buffer in elements. Zero disables backward peeking.
+/// - `FWD_SIZE`: The size of the forward-peek buffer in elements. Zero disables forward peeking.
 pub struct Peekable<I, const BWD_SIZE: usize, const FWD_SIZE: usize>
 where
     I: Iterator,
     I::Item: Clone,
 {
     iter: I,
-    bwd_buf: ArrayDeque<I::Item, BWD_SIZE, Wrapping>,
-    fwd_buf: ArrayDeque<Option<I::Item>, FWD_SIZE, Wrapping>,
+    bwd_buf: Option<ArrayDeque<I::Item, BWD_SIZE, Wrapping>>,
+    fwd_buf: Option<ArrayDeque<Option<I::Item>, FWD_SIZE, Wrapping>>,
 }
 
 impl<I, const BWD_SIZE: usize, const FWD_SIZE: usize> Peekable<I, BWD_SIZE, FWD_SIZE>
@@ -86,8 +86,16 @@ where
     {
         Peekable {
             iter: iter.into_iter(),
-            bwd_buf: ArrayDeque::new(),
-            fwd_buf: ArrayDeque::new(),
+            bwd_buf: if BWD_SIZE == 0 {
+                None
+            } else {
+                Some(ArrayDeque::new())
+            },
+            fwd_buf: if FWD_SIZE == 0 {
+                None
+            } else {
+                Some(ArrayDeque::new())
+            },
         }
     }
 
@@ -113,14 +121,16 @@ where
     /// Successive peeks will return the same element.
     /// See [Self::peek_fwd_nth] for peeking more than one element into the future.
     ///
-    /// Returns None if the next call to the inner iterator returns None or the
-    /// forward peek buffer is too small to hold one element.
+    /// Returns None if the next element is None or `FWD_SIZE` is zero, even
+    /// when the iterator has more elements.
     #[inline]
     pub fn peek_fwd(&mut self) -> Option<&I::Item> {
         self.peek_fwd_nth(0)
     }
 
     /// Alias for [Self::peek_fwd].
+    ///
+    /// Returns None if the next element is None or `FWD_SIZE` is zero.
     ///
     /// This function is just here to make this library more compatible with
     /// other Peekable implementations.
@@ -145,7 +155,7 @@ where
     /// - the backward peek buffer is too small to hold `i + 1` elements.
     #[inline]
     pub fn peek_bwd_nth(&mut self, i: usize) -> Option<&I::Item> {
-        self.bwd_buf.get(i)
+        self.bwd_buf.as_ref().and_then(|buf| buf.get(i))
     }
 
     /// Peek the next n-th element.
@@ -154,25 +164,39 @@ where
     ///
     /// Successive peeks at the same position will return the same element.
     ///
-    /// Returns None if the forward peek buffer is too small, or if the inner
-    /// iterator returns None at or before the n-th position. A peeked None is
-    /// retained until [Self::next] returns it, even if the inner iterator can
+    /// Returns None if `i >= FWD_SIZE`, even if more elements remain, or if the
+    /// inner iterator returns None at or before the n-th position. A peeked None
+    /// is retained until [Self::next] returns it, even if the inner iterator can
     /// subsequently resume.
+    ///
+    /// ```
+    /// use peekable_fwd_bwd::Peekable;
+    ///
+    /// let mut iter = Peekable::<_, 1, 2>::new([10, 20, 30]);
+    /// assert_eq!(iter.peek_fwd_nth(2), None);
+    /// assert_eq!(iter.peek_nth(2), None);
+    /// assert_eq!(iter.peek_nth(1), Some(&20));
+    /// assert_eq!(iter.next(), Some(10));
+    /// ```
     pub fn peek_fwd_nth(&mut self, i: usize) -> Option<&I::Item> {
-        if i < self.fwd_buf.capacity() {
-            while self.fwd_buf.len() <= i {
-                if matches!(self.fwd_buf.back(), Some(None)) {
+        let buf = self.fwd_buf.as_mut()?;
+        if i < buf.capacity() {
+            while buf.len() <= i {
+                if matches!(buf.back(), Some(None)) {
                     return None;
                 }
-                self.fwd_buf.push_back(self.iter.next());
+                buf.push_back(self.iter.next());
             }
-            self.fwd_buf[i].as_ref()
+            buf[i].as_ref()
         } else {
             None
         }
     }
 
     /// Alias for [Self::peek_fwd_nth].
+    ///
+    /// Returns None if `i >= FWD_SIZE` or the inner iterator returns None at
+    /// or before the n-th position.
     ///
     /// This is function just here to make this library more compatible with
     /// other Peekable implementations.
@@ -190,12 +214,12 @@ where
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let item = match self.fwd_buf.pop_front() {
+        let item = match self.fwd_buf.as_mut().and_then(|buf| buf.pop_front()) {
             Some(item) => item,
             None => self.iter.next(),
         };
-        if let Some(item) = &item {
-            self.bwd_buf.push_front(item.clone());
+        if let (Some(item), Some(buf)) = (&item, &mut self.bwd_buf) {
+            buf.push_front(item.clone());
         }
         item
     }
@@ -361,6 +385,50 @@ mod tests {
         assert_eq!(it.peek_bwd_nth(1), Some(&&2));
         assert_eq!(it.peek_bwd_nth(2), None);
         assert_eq!(it.peek_bwd_nth(3), None);
+    }
+
+    #[test]
+    fn test_zero_backward_capacity() {
+        let mut it = Peekable::<_, 0, 2>::new([1, 2]);
+
+        assert_eq!(it.peek_bwd(), None);
+        assert_eq!(it.peek_bwd_nth(1), None);
+        assert_eq!(it.peek_nth(1), Some(&2));
+        assert_eq!(it.next(), Some(1));
+        assert_eq!(it.peek_bwd(), None);
+        assert_eq!(it.peek_bwd_nth(0), None);
+        assert_eq!(it.next(), Some(2));
+        assert_eq!(it.next(), None);
+    }
+
+    #[test]
+    fn test_zero_forward_capacity() {
+        let mut it = Peekable::<_, 2, 0>::new(intermittent());
+
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.peek_fwd(), None);
+        assert_eq!(it.peek_nth(0), None);
+        assert_eq!(it.peek_fwd_nth(usize::MAX), None);
+        assert_eq!(it.next(), Some(1));
+        assert_eq!(it.peek_bwd(), Some(&1));
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.next(), None);
+        assert_eq!(it.peek_fwd(), None);
+        assert_eq!(it.next(), Some(2));
+        assert_eq!(it.peek_bwd_nth(1), Some(&1));
+    }
+
+    #[test]
+    fn test_zero_buffer_capacities() {
+        let mut it = Peekable::<_, 0, 0>::new([1, 2]);
+
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.peek_bwd(), None);
+        assert_eq!(it.next(), Some(1));
+        assert_eq!(it.peek_nth(0), None);
+        assert_eq!(it.peek_bwd_nth(0), None);
+        assert_eq!(it.next(), Some(2));
+        assert_eq!(it.next(), None);
     }
 }
 
