@@ -17,14 +17,13 @@
 //!
 //! ```
 //! use peekable_fwd_bwd::Peekable;
-//! use core::slice::Iter;
 //!
 //! let array = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
 //!
 //! const BWD_SIZE: usize = 2; // size of backward peek buffer.
 //! const FWD_SIZE: usize = 8; // size of forward peek buffer.
 //!
-//! let mut iter = Peekable::<Iter<i32>, BWD_SIZE, FWD_SIZE>::new(&array);
+//! let mut iter = Peekable::<_, BWD_SIZE, FWD_SIZE>::new(&array);
 //!
 //! assert_eq!(iter.next(), Some(&10));
 //! assert_eq!(iter.next(), Some(&11));
@@ -70,14 +69,20 @@ where
     I: Iterator,
     I::Item: Clone,
 {
-    /// Wrap an iterator into a new [Peekable].
+    /// Wrap an iterator or iterable into a new [Peekable].
     ///
     /// The [Iterator::Item]s must implement [Clone].
+    /// The iterable's iterator type must match `I`:
+    ///
+    /// ```compile_fail
+    /// use peekable_fwd_bwd::Peekable;
+    ///
+    /// let _ = Peekable::<core::ops::Range<i32>, 1, 2>::new([1, 2]);
+    /// ```
     #[inline]
-    pub fn new<II>(iter: II) -> Peekable<II::IntoIter, BWD_SIZE, FWD_SIZE>
+    pub fn new<II>(iter: II) -> Self
     where
-        II: IntoIterator,
-        II::Item: Clone,
+        II: IntoIterator<IntoIter = I>,
     {
         Peekable {
             iter: iter.into_iter(),
@@ -213,6 +218,17 @@ mod tests {
 
     fn intermittent() -> Intermittent {
         Intermittent([Some(1), None, Some(2), None, Some(3)].into_iter())
+    }
+
+    #[test]
+    fn test_new_infers_iterator() {
+        let mut annotated: Peekable<IntoIter<i32, 2>, 1, 2> = Peekable::<_, 1, 2>::new([1, 2]);
+        assert_eq!(annotated.next(), Some(1));
+        assert_eq!(annotated.peek(), Some(&2));
+
+        let mut inferred = Peekable::<_, 1, 2>::new([3, 4]);
+        assert_eq!(inferred.next(), Some(3));
+        assert_eq!(inferred.peek(), Some(&4));
     }
 
     #[test]

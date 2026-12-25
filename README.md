@@ -28,14 +28,13 @@ subsequent calls can then observe later items.
 ```rust
 
 use peekable_fwd_bwd::Peekable;
-use core::slice::Iter;
 
 let array = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
 
 const BWD_SIZE: usize = 2; // size of backward peek buffer.
 const FWD_SIZE: usize = 8; // size of forward peek buffer.
 
-let mut iter = Peekable::<Iter<i32>, BWD_SIZE, FWD_SIZE>::new(&array);
+let mut iter = Peekable::<_, BWD_SIZE, FWD_SIZE>::new(&array);
 
 assert_eq!(iter.next(), Some(&10));
 assert_eq!(iter.next(), Some(&11));
