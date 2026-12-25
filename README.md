@@ -18,6 +18,10 @@ This crate is `#![no_std]`, does not heap-allocate and does not contain `unsafe`
 
 The wrapped `Iterator::Item` must implement `Clone`.
 
+The wrapped iterator may yield items again after returning `None`. Forward
+lookahead stops at the first `None` and retains it until `next()` returns it;
+subsequent calls can then observe later items.
+
 
 ## Example usage
 

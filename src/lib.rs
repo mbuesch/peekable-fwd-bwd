@@ -48,7 +48,6 @@
 #![forbid(unsafe_code)]
 
 use arraydeque::{ArrayDeque, Wrapping};
-use core::iter::Fuse;
 
 /// Iterator Peekable with multi-forward-peek and multi-backward-peek
 ///
@@ -61,9 +60,9 @@ where
     I: Iterator,
     I::Item: Clone,
 {
-    iter: Fuse<I>,
+    iter: I,
     bwd_buf: ArrayDeque<I::Item, BWD_SIZE, Wrapping>,
-    fwd_buf: ArrayDeque<I::Item, FWD_SIZE, Wrapping>,
+    fwd_buf: ArrayDeque<Option<I::Item>, FWD_SIZE, Wrapping>,
 }
 
 impl<I, const BWD_SIZE: usize, const FWD_SIZE: usize> Peekable<I, BWD_SIZE, FWD_SIZE>
@@ -81,7 +80,7 @@ where
         II::Item: Clone,
     {
         Peekable {
-            iter: iter.into_iter().fuse(),
+            iter: iter.into_iter(),
             bwd_buf: ArrayDeque::new(),
             fwd_buf: ArrayDeque::new(),
         }
@@ -109,7 +108,8 @@ where
     /// Successive peeks will return the same element.
     /// See [Self::peek_fwd_nth] for peeking more than one element into the future.
     ///
-    /// Returns None, if the inner iterator is exhausted and there is no next element.
+    /// Returns None if the next call to the inner iterator returns None or the
+    /// forward peek buffer is too small to hold one element.
     #[inline]
     pub fn peek_fwd(&mut self) -> Option<&I::Item> {
         self.peek_fwd_nth(0)
@@ -149,13 +149,19 @@ where
     ///
     /// Successive peeks at the same position will return the same element.
     ///
-    /// Returns None, if the inner iterator is exhausted and there is no n-th element.
+    /// Returns None if the forward peek buffer is too small, or if the inner
+    /// iterator returns None at or before the n-th position. A peeked None is
+    /// retained until [Self::next] returns it, even if the inner iterator can
+    /// subsequently resume.
     pub fn peek_fwd_nth(&mut self, i: usize) -> Option<&I::Item> {
         if i < self.fwd_buf.capacity() {
             while self.fwd_buf.len() <= i {
-                self.fwd_buf.push_back(self.iter.next()?);
+                if matches!(self.fwd_buf.back(), Some(None)) {
+                    return None;
+                }
+                self.fwd_buf.push_back(self.iter.next());
             }
-            Some(&self.fwd_buf[i])
+            self.fwd_buf[i].as_ref()
         } else {
             None
         }
@@ -179,7 +185,10 @@ where
     type Item = I::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let item = self.fwd_buf.pop_front().or_else(|| self.iter.next());
+        let item = match self.fwd_buf.pop_front() {
+            Some(item) => item,
+            None => self.iter.next(),
+        };
         if let Some(item) = &item {
             self.bwd_buf.push_front(item.clone());
         }
@@ -190,7 +199,66 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::slice::Iter;
+    use core::{array::IntoIter, slice::Iter};
+
+    struct Intermittent(IntoIter<Option<i32>, 5>);
+
+    impl Iterator for Intermittent {
+        type Item = i32;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.next().flatten()
+        }
+    }
+
+    fn intermittent() -> Intermittent {
+        Intermittent([Some(1), None, Some(2), None, Some(3)].into_iter())
+    }
+
+    #[test]
+    fn test_next_resumes_after_none() {
+        let mut it = Peekable::<Intermittent, 2, 2>::new(intermittent());
+
+        assert_eq!(it.next(), Some(1));
+        assert_eq!(it.next(), None);
+        assert_eq!(it.peek_bwd(), Some(&1));
+        assert_eq!(it.next(), Some(2));
+        assert_eq!(it.next(), None);
+        assert_eq!(it.next(), Some(3));
+        assert_eq!(it.peek_bwd_nth(1), Some(&2));
+    }
+
+    #[test]
+    fn test_peek_preserves_none_until_consumed() {
+        let mut it = Peekable::<Intermittent, 2, 4>::new(intermittent());
+
+        assert_eq!(it.peek_nth(2), None);
+        assert_eq!(it.peek_nth(3), None);
+        assert_eq!(it.peek_nth(0), Some(&1));
+        assert_eq!(it.peek_nth(1), None);
+        assert_eq!(it.next(), Some(1));
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.next(), None);
+        assert_eq!(it.peek(), Some(&2));
+        assert_eq!(it.peek_nth(1), None);
+        assert_eq!(it.next(), Some(2));
+        assert_eq!(it.next(), None);
+        assert_eq!(it.next(), Some(3));
+    }
+
+    #[test]
+    fn test_single_forward_slot_preserves_none() {
+        let mut it = Peekable::<Intermittent, 1, 1>::new(intermittent());
+
+        assert_eq!(it.peek_nth(1), None);
+        assert_eq!(it.next(), Some(1));
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.peek(), None);
+        assert_eq!(it.next(), None);
+        assert_eq!(it.peek(), Some(&2));
+        assert_eq!(it.next(), Some(2));
+    }
 
     #[test]
     fn test_next() {
