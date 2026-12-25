@@ -75,9 +75,8 @@ where
     /// The iterable's iterator type must match `I`:
     ///
     /// ```compile_fail
-    /// use peekable_fwd_bwd::Peekable;
-    ///
-    /// let _ = Peekable::<core::ops::Range<i32>, 1, 2>::new([1, 2]);
+    /// // This will fail to compile because the iterator types do not match.
+    /// let _ = peekable_fwd_bwd::Peekable::<core::ops::Range<i32>, 1, 2>::new([1, 2]);
     /// ```
     #[inline]
     pub fn new<II>(iter: II) -> Self
